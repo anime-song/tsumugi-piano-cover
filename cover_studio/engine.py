@@ -166,6 +166,9 @@ class TsumugiSetup:
     ffmpeg_dir: Path | None = None
     compile: bool = False
     device: str = "auto"
+    # tsumugi の Render & Compare の後処理を行うか (既定は行わない。学習の MIDI と同じ)。FluidSynth が要る
+    render_compare: bool = False
+    fluidsynth: Path | None = None
 
     @classmethod
     def detect(cls, tsumugi_dir: Path | None, python: Path | None, ffmpeg_dir: Path | None) -> TsumugiSetup | None:
@@ -664,6 +667,10 @@ class Engine:
         if self.tsumugi.compile:
             command.append("--compile")
         command += ["--device", self.tsumugi.device]
+        if self.tsumugi.render_compare:
+            command.append("--render-compare")
+            if self.tsumugi.fluidsynth:
+                command += ["--fluidsynth", str(self.tsumugi.fluidsynth)]
         env = {**os.environ, "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8"}
         env.pop("VIRTUAL_ENV", None)
         progress(None, "starting")
@@ -707,7 +714,7 @@ class Engine:
             raise Cancelled()
         if code != 0 or not out.is_file():
             raise RuntimeError(f"tsumugi が失敗しました (終了コード {code})。ログを確かめてください")
-        project.set_source(out, "tsumugi")
+        project.set_source(out, "tsumugi", **({"render_compare": True} if self.tsumugi.render_compare else {}))
         self._source_beats(project, progress, log)
         out.unlink()
 

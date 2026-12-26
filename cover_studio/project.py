@@ -129,11 +129,12 @@ class Project:
     def has_source(self) -> bool:
         return self.source_path.is_file()
 
-    def set_source(self, midi: Path, origin: str) -> None:
+    def set_source(self, midi: Path, origin: str, **info) -> None:
+        """info は原曲の MIDI の作り方 (tsumugi の Render & Compare の設定など)。project.json の source に一緒に書く"""
         tmp = self.source_path.with_suffix(".mid.tmp")
         shutil.copy2(midi, tmp)
         tmp.replace(self.source_path)
-        self.update(source={"origin": origin, "created": now()})
+        self.update(source={"origin": origin, "created": now(), **info})
 
     # ------------------------------------------------------------ テイク
     @property

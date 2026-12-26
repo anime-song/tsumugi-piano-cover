@@ -26,6 +26,8 @@ import numpy as np
 from piano_ar.config import TokenizerConfig
 from piano_ar.tokenizer import PianoTokenizer
 
+from .gm_programs import GM_NAME_TO_CLASS
+
 ROW_ONSET, ROW_TYPE, ROW_A, ROW_B, ROW_C, ROW_D = range(6)
 TYPE_NOTE, TYPE_BEAT, TYPE_CHORD, TYPE_KEY = range(4)
 # パッチの先頭に足す「その時点のコード / キー」(source_features の中でだけ使う)
@@ -125,6 +127,22 @@ def _beat_rows(score, frame_rate: int) -> list[list[int]]:
     return [[int(f), TYPE_BEAT, int(d), 0, 0, 0] for f, d in zip(frames, flags)]
 
 
+def track_instrument(name: str) -> int:
+    """tsumugi の MIDI のトラック名から楽器 ID を決める (ドラムのトラックは呼ぶ側で分ける)。
+
+    名前は楽器クラス名 ("electric_guitar_clean") のほか、Render & Compare を通した MIDI では次の形にもなる。
+      - 楽器の再判定を Render & Compare で行うと GM の楽器名 ("Electric Guitar (clean)")。クラスに戻す
+      - 左右に振られたパートを分けると、名前の後ろに " (L)" / " (C)" / " (R)"。外して同じ楽器として扱う
+    読めない名前 (あふれた楽器をまとめた "Other / Merged" など) は、これまでどおり other"""
+    name = name.strip()
+    base, _, side = name.rpartition(" (")
+    if base and side in ("L)", "C)", "R)"):
+        name = base.strip()
+    if name in INSTRUMENT_ID:
+        return INSTRUMENT_ID[name]
+    return INSTRUMENT_ID.get(GM_NAME_TO_CLASS.get(name, "other"), INSTRUMENT_ID["other"])
+
+
 def load_source(path: str | Path, frame_rate: int) -> tuple[np.ndarray, int]:
     """tsumugi の MIDI を行の配列にして、曲の終端フレームと一緒に返す"""
     from symusic import Score
@@ -134,8 +152,7 @@ def load_source(path: str | Path, frame_rate: int) -> tuple[np.ndarray, int]:
     rows: list[list[int]] = []
     end = 0.0
     for track in score.tracks:
-        name = track.name.strip()
-        instrument = DRUM_ID if track.is_drum else INSTRUMENT_ID.get(name, INSTRUMENT_ID["other"])
+        instrument = DRUM_ID if track.is_drum else track_instrument(track.name)
         for n in track.notes:
             onset = int(round(n.time * frame_rate))
             duration = max(1, int(round(n.duration * frame_rate)))

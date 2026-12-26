@@ -8,6 +8,15 @@ tsumugi は依存 (ステム分離など) が多いので、このリポジト�
 設定はカバーモデルの学習に使った原曲の MIDI と同じ (ステム分離 → 採譜 → 楽器の再判定 → マージ → ベロシティ →
 ビート・コード・キー)。違う設定の MIDI では原曲エンコーダが学習で見たものと変わってしまう。
 
+tsumugi の新しい版にある機能は、学習に使った MIDI と同じになるように既定では使わない。
+  - --render-compare: FluidSynth で鳴らして音源と比べる後処理 (Render & Compare) を全部行う。GM の楽器の選び直し・
+    伸ばす音の細切れの結合・拍への寄せ・ベロシティと CC#7・パンの調整 (左右に振られたパートは分ける)。速さは tsumugi の
+    既定 (balanced)、SoundFont は tsumugi が自動で取る MuseScore_General。トラック名が GM の楽器名や "... (L)" になるが、
+    piano_cover.source.track_instrument が楽器クラスに戻す。FluidSynth の実行ファイルが要る (--fluidsynth か PATH)
+  - --beat-source / --vocal-melody-source: 拍と歌のメロディを SheetSage2-Refined にするか (tsumugi の既定は sheetsage2)。
+    ここの既定は tsumugi (学習の MIDI と同じ)。Cover Studio は後で拍を SheetSage の拍に置き換えるので、拍はどちらでも同じ
+これらの引数のない古い tsumugi では、既定のままなら何も渡さず、使おうとしたらエラーにする。
+
 採譜中は、確定したノートを "@@notes {json}" の行で stdout に流す (tsumugi の streaming。UI がピアノロールに描く)。
 ステムの始まりと終わりは "@@stem {json}" / "@@stem_done {json}"。楽器の再判定・ベロシティの前の値なので、最終の MIDI とは
 楽器とベロシティが違う。
@@ -97,6 +106,38 @@ def stream_separation(infer_stem) -> None:
     infer_stem._separate_one_file = functools.partial(original, on_batch=on_batch)
 
 
+# --render-compare で有効にする run_stem_separated_transcription の引数 (楽器・細切れ・拍・ベロシティ)
+RENDER_COMPARE_OPTIONS = (
+    "refine_with_render_compare",
+    "defragment_with_render_compare",
+    "quantize_with_render_compare",
+    "velocity_with_render_compare",
+)
+
+
+def new_feature_options(args: argparse.Namespace, accepted: set[str]) -> dict:
+    """tsumugi の新しい版の引数 (Render & Compare と拍・メロディの出どころ) を組み立てる。
+
+    accepted は run_stem_separated_transcription の引数の名前。既定のままの引数は、古い tsumugi では渡さない
+    (古い版は拍もメロディも tsumugi なので既定と同じ)。既定と違うものを古い版で使おうとしたらエラーにする"""
+    wanted: dict = {}
+    if args.render_compare:
+        wanted = dict.fromkeys(RENDER_COMPARE_OPTIONS, True)
+        if args.fluidsynth:
+            wanted["fluidsynth_executable"] = args.fluidsynth
+    options = {}
+    for key, value in wanted.items():
+        if key not in accepted:
+            raise SystemExit(f"この tsumugi は {key} に対応していません。tsumugi を新しい版にしてください")
+        options[key] = value
+    for key, value in (("beat_source", args.beat_source), ("vocal_melody_source", args.vocal_melody_source)):
+        if key in accepted:
+            options[key] = value
+        elif value != "tsumugi":
+            raise SystemExit(f"この tsumugi は {key} に対応していません。tsumugi を新しい版にしてください")
+    return options
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--tsumugi-dir", required=True, help="tsumugi のリポジトリ (チェックポイントもここに置かれる)")
@@ -110,7 +151,15 @@ def main() -> None:
     parser.add_argument(
         "--gpu-memory-limit", type=float, default=0.9, help="起動時の空き VRAM のうち使ってよい割合 (0 で無制限)"
     )
+    parser.add_argument(
+        "--render-compare", action="store_true", help="Render & Compare の後処理を行う (FluidSynth が要る)"
+    )
+    parser.add_argument("--fluidsynth", default=None, help="FluidSynth の実行ファイル (省略で PATH から探す)")
+    parser.add_argument("--beat-source", default="tsumugi", choices=("tsumugi", "sheetsage2"))
+    parser.add_argument("--vocal-melody-source", default="tsumugi", choices=("tsumugi", "sheetsage2"))
     args = parser.parse_args()
+    if args.fluidsynth:  # 下で tsumugi のフォルダに移るので、相対パスはここで絶対パスにしておく
+        args.fluidsynth = str(Path(args.fluidsynth).resolve())
 
     audio = Path(args.audio).resolve()
     out = Path(args.out).resolve()
@@ -133,6 +182,10 @@ def main() -> None:
         free, total = torch.cuda.mem_get_info()
         torch.cuda.set_per_process_memory_fraction(free * args.gpu_memory_limit / total)
         print(f"VRAM の上限 {free * args.gpu_memory_limit / 1e9:.1f}GB", flush=True)
+    accepted = set(inspect.signature(infer_stem.run_stem_separated_transcription).parameters)
+    options = new_feature_options(args, accepted)
+    if args.render_compare:
+        print("Render & Compare の後処理を行います", flush=True)
     stream_separation(infer_stem)
     stream_notes(infer_stem)
 
@@ -150,6 +203,7 @@ def main() -> None:
             compile_model=args.compile,
             compile_velocity=args.compile,
             device=args.device,
+            **options,
         )
         merged = Path(result["merged_midi_path"])
         # ベロシティ予測とコード推定は内部で失敗しても警告だけで続行するので、最後まで進んだかをファイル名で確かめる
