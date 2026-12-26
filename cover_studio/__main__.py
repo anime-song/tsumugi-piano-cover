@@ -58,6 +58,14 @@ def main(argv=None) -> None:
     parser.add_argument("--tsumugi-compile", action="store_true", help="採譜で torch.compile を使う")
     parser.add_argument("--tsumugi-device", default="auto", help="採譜のデバイス (auto / cuda / cpu)")
     parser.add_argument(
+        "--tsumugi-render-compare",
+        action="store_true",
+        help="採譜の後に tsumugi の Render & Compare の後処理 (楽器・細切れ・拍・ベロシティ) を行う。FluidSynth が要る",
+    )
+    parser.add_argument(
+        "--tsumugi-fluidsynth", type=Path, default=None, help="FluidSynth の実行ファイル (既定 PATH から探す)"
+    )
+    parser.add_argument(
         "--sheetsage-model",
         default=None,
         help="拍とメロディを予測する SheetSage2-Refined (Hugging Face の repository か手元のフォルダ。既定 anime-song/SheetSage2-Refined)",
@@ -86,7 +94,11 @@ def main(argv=None) -> None:
     if tsumugi is not None:
         tsumugi.compile = args.tsumugi_compile
         tsumugi.device = args.tsumugi_device
+        tsumugi.render_compare = args.tsumugi_render_compare
+        tsumugi.fluidsynth = args.tsumugi_fluidsynth.resolve() if args.tsumugi_fluidsynth else None
         print(f"tsumugi: {tsumugi.dir} ({tsumugi.python})")
+        if tsumugi.render_compare:
+            print("採譜の後に Render & Compare の後処理を行います")
     else:
         print("tsumugi が見つかりません。採譜は使えません (採譜済みの MIDI を音源と一緒に入れれば生成はできます)")
     print("モデル: " + (", ".join(m.label for m in models) or "なし"))
